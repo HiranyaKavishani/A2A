@@ -277,6 +277,60 @@ message TaskStatus {
   // in 2.0.
   // ISO 8601 Timestamp when the status was recorded. Example: "2023-10-27T10:00:00Z"
   google.protobuf.Timestamp timestamp = 3 [deprecated = true];
+  // Optional. The advertised skills the agent has delivered for this task so
+  // far, with each skill's result and the usage it consumed. Cumulative: each
+  // status carries the full record for the task up to that point, so the most
+  // recent status (and therefore the final `TaskStatusUpdateEvent`) is the
+  // complete record. A server whose Agent Card declares
+  // `capabilities.skill_outcomes` MUST set it on every status whose `state` is
+  // terminal or interrupted. Informational: it does not change `state`
+  // semantics. See Skill Outcome Semantics in the specification.
+  repeated SkillOutcome skill_outcomes = 4;
+}
+
+// `SkillOutcome` reports what the agent delivered for one of its advertised
+// skills within a task: the skill, its result, the artifacts it produced, and
+// the usage it consumed. It records the outcome, not the request: the skill
+// reported is the one the agent actually applied, which may differ from any
+// skill the client asked for.
+message SkillOutcome {
+  // The `id` of the `AgentSkill` this outcome is for. It MUST match the `id` of
+  // a skill in the agent's Agent Card (public or extended) that the client
+  // was able to retrieve.
+  string skill_id = 1 [(google.api.field_behavior) = REQUIRED];
+  // The result of this skill for the task. Independent of `TaskState`: a task
+  // that ends `TASK_STATE_FAILED` may still contain skills that completed.
+  SkillOutcomeStatus status = 2 [(google.api.field_behavior) = REQUIRED];
+  // Optional. The `artifact_id`s of the task's artifacts that this skill
+  // produced or updated.
+  repeated string artifact_ids = 3;
+  // Optional. The usage this skill consumed, in units the skill declares in
+  // `AgentSkill.usage_units`. Agent-reported; not a price.
+  repeated UsageQuantity usage_quantities = 4;
+}
+
+// The result of a skill within a task.
+enum SkillOutcomeStatus {
+  // The result is unknown or was not set.
+  SKILL_OUTCOME_STATUS_UNSPECIFIED = 0;
+  // The skill delivered everything it was applied to deliver.
+  SKILL_OUTCOME_STATUS_COMPLETED = 1;
+  // The skill delivered part of its output, for example before the task was
+  // interrupted, canceled, or failed in a later step.
+  SKILL_OUTCOME_STATUS_PARTIAL = 2;
+  // The skill was attempted and delivered nothing usable.
+  SKILL_OUTCOME_STATUS_FAILED = 3;
+  // The agent selected the skill but did not start it, for example because an
+  // earlier step it depended on failed.
+  SKILL_OUTCOME_STATUS_NOT_ATTEMPTED = 4;
+}
+
+// An amount of usage consumed, in a unit the skill declares.
+message UsageQuantity {
+  // The unit, one of the values in the skill's `AgentSkill.usage_units`.
+  string unit = 1 [(google.api.field_behavior) = REQUIRED];
+  // The amount consumed. MUST NOT be negative.
+  double quantity = 2 [(google.api.field_behavior) = REQUIRED];
 }
 
 // `Part` represents a container for a section of communication content.
@@ -575,6 +629,9 @@ message AgentCapabilities {
   // Indicates if the agent accepts client-written artifacts (`ROLE_USER`) in
   // `SendMessageRequest.artifact_updates`.
   optional bool user_artifacts = 5;
+  // Indicates if the agent reports `TaskStatus.skill_outcomes`: the advertised
+  // skills it delivered for a task, their results, and the usage consumed.
+  optional bool skill_outcomes = 6;
 }
 
 // A declaration of a protocol extension supported by an Agent.
@@ -607,6 +664,12 @@ message AgentSkill {
   repeated string output_modes = 7;
   // Security schemes necessary for this skill.
   repeated SecurityRequirement security_requirements = 8;
+  // Optional. The units in which the agent reports usage for this skill in
+  // `SkillOutcome.usage_quantities`, for example "call", "page" or
+  // "output_token". Each value MUST be a lowercase key as defined by RFC 9651
+  // (`[a-z*][a-z0-9_.*-]*`) and MUST NOT be "status", so it can also be carried
+  // in the `A2A-Skill-Outcome` response header.
+  repeated string usage_units = 9;
 }
 
 // AgentCardSignature represents a JWS signature of an AgentCard.

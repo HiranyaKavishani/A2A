@@ -575,6 +575,14 @@ A key-value map for passing horizontally applicable context or parameters with c
 | `A2A-Extensions` | Comma-separated list of extension URIs that the client wants to use for the request                                                                     | `https://example.com/extensions/geolocation/v1,https://standards.org/extensions/citations/v1` |
 | `A2A-Version`    | The A2A protocol version that the client is using. If the version is not supported, the agent returns [`VersionNotSupportedError`](#332-error-handling) | `0.3`                                                                                         |
 
+**Response Service Parameters:**
+
+The following service parameter is sent by the server, on responses and on push notification requests, rather than by the client:
+
+| Name                | Description                                                                                                                                                                                                  | Example Value                                                           |
+| :------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------- |
+| `A2A-Skill-Outcome` | A projection of the returned task's [`skillOutcomes`](#412-taskstatus), so intermediaries can meter delivered skills without parsing the body. See [Skill Outcome Semantics](#3210-skill-outcome-semantics). | `"flight-search";status=completed;search=1, "book-hotel";status=failed` |
+
 As service parameter names MAY need to co-exist with other parameters defined by the underlying transport protocol or infrastructure, all service parameters defined by this specification will be prefixed with `a2a-`.
 
 #### 3.2.7. Task Generation Semantics
@@ -659,6 +667,86 @@ Agent status entries are delivered by the existing [`TaskStatusUpdateEvent`](#42
 #### 3.2.9. Task View
 
 {{ proto_enum_to_table("TaskView") }}
+
+#### 3.2.10. Skill Outcome Semantics
+
+A [`TaskState`](#413-taskstate) says whether the agent has stopped working, not what it delivered. Agents that advertise several [`AgentSkill`](#445-agentskill)s choose which ones to apply, may apply more than one, and may deliver only part of the work, so neither the request nor the final state tells a client, gateway or billing system which capabilities were actually delivered. [`TaskStatus.skillOutcomes`](#412-taskstatus) records that outcome as a list of [`SkillOutcome`](#419-skilloutcome) entries.
+
+**Declaration:**
+
+An agent that reports skill outcomes **MUST** set `AgentCard.capabilities.skillOutcomes` to `true`. It **MAY** list, per skill, the units it reports usage in, using [`AgentSkill.usageUnits`](#445-agentskill).
+
+**Server requirements:**
+
+When `capabilities.skillOutcomes` is `true`, the server:
+
+- **MUST** set `skillOutcomes` on every [`TaskStatus`](#412-taskstatus) whose `state` is terminal or interrupted (see [TaskState](#413-taskstate)), and **MAY** set it on any other status.
+- **MUST** make `skillOutcomes` cumulative: each status carries the complete record for the task up to that point, not a delta. The most recent status — on the [`Task`](#411-task) returned by [Get Task](#313-get-task), and on the final [`TaskStatusUpdateEvent`](#421-taskstatusupdateevent) of a stream or push notification sequence — is therefore the complete record, and a consumer needs only that one.
+- **MUST** use only `skillId` values that match the `id` of an [`AgentSkill`](#445-agentskill) in an Agent Card the client can retrieve (the public card or, for an authenticated client, the [extended card](#3111-get-extended-agent-card)). Internal skills the agent does not advertise **MUST NOT** appear.
+- **MUST NOT** list the same `skillId` more than once in a status. A skill applied more than once in the task is reported as one entry: its `usageQuantities` are summed, and its `status` is `SKILL_OUTCOME_STATUS_COMPLETED` only if every application completed.
+- **MUST** use only units declared in that skill's `usageUnits` for `usageQuantities`, and **MUST NOT** report a negative quantity.
+- **MUST** reference, in `artifactIds`, only artifacts of the same task.
+
+A skill's `status` is independent of the task's `state`. A task that ends in `TASK_STATE_FAILED` can contain skills that completed, and a task that ends in `TASK_STATE_COMPLETED` can contain a skill that was `SKILL_OUTCOME_STATUS_NOT_ATTEMPTED`. Skill outcomes are informational: they do not change task lifecycle semantics, and the reported usage is the agent's own measurement, not a price.
+
+A response that is a [`Message`](#414-message) rather than a [`Task`](#411-task) carries no skill outcomes in this version.
+
+**Client requirements:**
+
+Clients that do not understand `skillOutcomes` ignore it. A client that cannot match a `skillId` or a usage `unit` to the agent's Agent Card **SHOULD** treat that entry as unverifiable rather than reject the task.
+
+**The `A2A-Skill-Outcome` response header:**
+
+The record above is authoritative and travels in the body. Intermediaries such as API gateways often meter traffic from headers alone. For them, a server that declares `capabilities.skillOutcomes` **SHOULD** also send an `A2A-Skill-Outcome` service parameter whenever the outcome is already known when that service parameter is transmitted:
+
+- on the response to [Send Message](#311-send-message), [Get Task](#313-get-task) and [Cancel Task](#315-cancel-task) when it returns a [`Task`](#411-task) whose `status.state` is terminal or interrupted;
+- on a push notification request whose payload carries such a [`Task`](#411-task) or [`TaskStatusUpdateEvent`](#421-taskstatusupdateevent) (see [Push Notification Payload](#433-push-notification-payload));
+- in gRPC trailing metadata at the end of a stream that ends because the task reached a terminal or interrupted state (see [gRPC Service Parameter Transmission](#102-service-parameter-transmission)).
+
+It is not sent on HTTP streaming responses (Server-Sent Events), whose headers are sent before the task reaches that state. For those, the final [`TaskStatusUpdateEvent`](#421-taskstatusupdateevent) is the only source.
+
+The value is an [RFC 9651](https://www.rfc-editor.org/rfc/rfc9651) Structured Field List. Each member is a String holding a `skillId`, with these parameters:
+
+- `status` (Token, required): the [`SkillOutcomeStatus`](#4110-skilloutcomestatus) without its `SKILL_OUTCOME_STATUS_` prefix, in lowercase: `completed`, `partial`, `failed` or `not_attempted`.
+- one parameter per entry in `usageQuantities`, keyed by its `unit`, whose value is an Integer when the quantity is whole and otherwise a Decimal.
+
+The header **MUST** be an exact projection of the `skillOutcomes` of the returned status, in the same order, and **MUST** be omitted when that list is empty. If the header and the body disagree, consumers **MUST** use the body. Consumers **SHOULD** check the header against the body before relying on it for billing or settlement, because an intermediary can add, remove or rewrite headers (see [Skill Outcome Reporting](#135-skill-outcome-reporting)). A value that cannot be represented exactly, such as a quantity with more than three decimal places, **MUST** be rounded as RFC 9651 requires for a Decimal, and the body remains authoritative.
+
+**Example:** a blocking Send Message over HTTP+JSON. The agent searched for flights, then failed to book the hotel.
+
+```http
+HTTP/1.1 200 OK
+Content-Type: application/a2a+json
+A2A-Skill-Outcome: "flight-search";status=completed;search=1, "book-hotel";status=failed
+
+{
+  "task": {
+    "id": "task-123",
+    "contextId": "ctx-456",
+    "status": {
+      "state": "TASK_STATE_FAILED",
+      "skillOutcomes": [
+        {
+          "skillId": "flight-search",
+          "status": "SKILL_OUTCOME_STATUS_COMPLETED",
+          "artifactIds": ["artifact-flights"],
+          "usageQuantities": [{ "unit": "search", "quantity": 1 }]
+        },
+        {
+          "skillId": "book-hotel",
+          "status": "SKILL_OUTCOME_STATUS_FAILED"
+        }
+      ]
+    },
+    "artifacts": [
+      {
+        "artifactId": "artifact-flights",
+        "parts": [{ "text": "3 flights found: ..." }]
+      }
+    ]
+  }
+}
+```
 
 ### 3.3. Operation Semantics
 
@@ -1013,6 +1101,26 @@ An interrupted state signals that the agent is awaiting client input (`TASK_STAT
 
 See [Task Timeline Semantics](#328-task-timeline-semantics).
 
+<a id="SkillOutcome"></a>
+
+#### 4.1.9. SkillOutcome
+
+{{ proto_to_table("SkillOutcome") }}
+
+See [Skill Outcome Semantics](#3210-skill-outcome-semantics).
+
+<a id="SkillOutcomeStatus"></a>
+
+#### 4.1.10. SkillOutcomeStatus
+
+{{ proto_enum_to_table("SkillOutcomeStatus") }}
+
+<a id="UsageQuantity"></a>
+
+#### 4.1.11. UsageQuantity
+
+{{ proto_to_table("UsageQuantity") }}
+
 ### 4.2. Streaming Events
 
 <a id="TaskStatusUpdateEvent"></a>
@@ -1087,6 +1195,10 @@ The webhook payload is a [`StreamResponse`](#323-stream-response) object contain
 **Authentication:**
 
 The agent MUST include authentication credentials in the request headers as specified in the [`TaskPushNotificationConfig.authentication`](#432-authenticationinfo) field. The format follows standard HTTP authentication patterns (Bearer tokens, Basic auth, etc.).
+
+**Skill Outcome:**
+
+When the payload carries a [`Task`](#411-task) or [`TaskStatusUpdateEvent`](#421-taskstatusupdateevent) whose status is terminal or interrupted and has `skillOutcomes`, an agent that declares `capabilities.skillOutcomes` SHOULD include the `A2A-Skill-Outcome` header on the request (see [Skill Outcome Semantics](#3210-skill-outcome-semantics)).
 
 **Client Responsibilities:**
 
@@ -2495,6 +2607,7 @@ A2A service parameters defined in [Section 3.2.6](#326-service-parameters) **MUS
 - Service parameter names **MUST** be transmitted as HTTP header fields
 - Service parameter keys are case-insensitive per HTTP specification (RFC 7230)
 - Multiple values for the same service parameter (e.g., `A2A-Extensions`) **SHOULD** be comma-separated in a single header field
+- The response service parameter `A2A-Skill-Outcome` **MUST** be transmitted as an HTTP response header, under the conditions in [Skill Outcome Semantics](#3210-skill-outcome-semantics)
 
 **Example Request with A2A Service Parameters:**
 
@@ -2792,6 +2905,7 @@ response, err := client.SendMessage(ctx, request)
 - Implementations **MUST** extract A2A service parameters from gRPC metadata for processing
 - Servers **SHOULD** validate required service parameters (e.g., `A2A-Version`) from metadata
 - Service parameter keys in metadata are normalized to lowercase per gRPC conventions
+- The response service parameter `a2a-skill-outcome` **MUST** be transmitted in trailing metadata, under the conditions in [Skill Outcome Semantics](#3210-skill-outcome-semantics). Trailing metadata is sent after the last response message, so it is also valid at the end of a server stream
 
 ### 10.3. Service Definition
 
@@ -3008,6 +3122,7 @@ A2A service parameters defined in [Section 3.2.6](#326-service-parameters) **MUS
 - Service parameter names **MUST** be transmitted as HTTP header fields
 - Service parameter keys are case-insensitive per HTTP specification (RFC 9110)
 - Multiple values for the same service parameter (e.g., `A2A-Extensions`) **SHOULD** be comma-separated in a single header field
+- The response service parameter `A2A-Skill-Outcome` **MUST** be transmitted as an HTTP response header, under the conditions in [Skill Outcome Semantics](#3210-skill-outcome-semantics)
 
 **Example Request with A2A Service Parameters:**
 
@@ -3508,6 +3623,15 @@ See also: [Section 3.1.11 Get Extended Agent Card](#3111-get-extended-agent-card
 
 See also: [Section 12.6 Authentication and Authorization (Custom Bindings)](#126-authentication-and-authorization).
 
+### 13.5. Skill Outcome Reporting
+
+[Skill outcomes](#3210-skill-outcome-semantics) are reported by the agent about its own work. They make an agent's claim explicit and attributable; they do not prove the work was done or that it met the client's intent.
+
+- **Self-reporting:** Clients and intermediaries that bill or settle on skill outcomes **SHOULD** combine them with their own checks, such as inspecting the referenced artifacts or an acceptance step, rather than relying on the report alone.
+- **Header integrity:** The `A2A-Skill-Outcome` header can be added, removed or rewritten by any intermediary. It is a convenience for metering, never authoritative, and consumers **SHOULD** check it against the body before using it for billing. Servers **MUST NOT** send the header without the matching body record.
+- **Disclosure:** An outcome reveals which advertised skill handled a request. Servers report only skills already present in an Agent Card the client can retrieve, at the granularity they choose to advertise. An agent that does not want to disclose this does not declare `capabilities.skillOutcomes`.
+- **Authorization:** Reporting a skill outcome does not grant or imply authorization to invoke that skill. Servers authorize work as described in [Server Authorization Responsibilities](#75-server-authorization-responsibilities).
+
 ## 14. IANA Considerations
 
 This section provides registration templates for the A2A protocol's media types, HTTP headers, and well-known URI, intended for submission to the Internet Assigned Numbers Authority (IANA).
@@ -3668,6 +3792,29 @@ The A2A-Extensions header field contains a comma-separated list of extension URI
 
 ```text
 A2A-Extensions: https://example.com/extensions/geolocation/v1,https://standards.org/extensions/citations/v1
+```
+
+#### 14.2.3. A2A-Skill-Outcome Header
+
+**Header field name:** A2A-Skill-Outcome
+
+**Applicable protocol:** HTTP
+
+**Status:** Standard
+
+**Structured type:** List ([RFC 9651](https://www.rfc-editor.org/rfc/rfc9651))
+
+**Author/Change controller:** A2A Protocol Working Group
+
+**Specification document:** Section 3.2.10 of the A2A Protocol Specification
+
+**Related information:**
+The A2A-Skill-Outcome response header field lists the advertised skills an agent delivered for a task, with each skill's result and usage. It is an exact projection of the task's `status.skillOutcomes`, sent only when the task is in a terminal or interrupted state. The body is authoritative.
+
+**Example:**
+
+```text
+A2A-Skill-Outcome: "flight-search";status=completed;search=1, "book-hotel";status=failed
 ```
 
 ### 14.3. Well-Known URI Registration
