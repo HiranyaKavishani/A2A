@@ -687,7 +687,7 @@ When `capabilities.skillOutcomes` is `true`, the server:
 - **MUST** use only units declared in that skill's `usageUnits` for `usageQuantities`, and **MUST NOT** report a negative quantity.
 - **MUST** reference, in `artifactIds`, only artifacts of the same task.
 
-A skill's `status` is independent of the task's `state`. A task that ends in `TASK_STATE_FAILED` can contain skills that completed, and a task that ends in `TASK_STATE_COMPLETED` can contain a skill that was `SKILL_OUTCOME_STATUS_NOT_ATTEMPTED`. Skill outcomes are informational: they do not change task lifecycle semantics, and the reported usage is the agent's own measurement, not a price.
+A skill's `status` is independent of the task's `state`. A task that ends in `TASK_STATE_FAILED` can contain skills that completed, and a task that ends in `TASK_STATE_COMPLETED` can contain a skill that was `SKILL_OUTCOME_STATUS_NOT_ATTEMPTED`. Skill outcomes are informational: they do not change task lifecycle semantics, and the reported usage is the agent's own measurement, not a price. A skill outcome is a **claim** by the agent about its own work, not evidence that the work was done: consumers **MUST NOT** treat it as verified. A check of the claim, for example against the referenced artifacts, is a separate record that belongs to whoever performed the check and is out of scope of this specification. `taskId`, `skillId` and `artifactIds` give such a record what it needs to refer back to the claim.
 
 A response that is a [`Message`](#414-message) rather than a [`Task`](#411-task) carries no skill outcomes in this version.
 
@@ -3627,7 +3627,8 @@ See also: [Section 12.6 Authentication and Authorization (Custom Bindings)](#126
 
 [Skill outcomes](#3210-skill-outcome-semantics) are reported by the agent about its own work. They make an agent's claim explicit and attributable; they do not prove the work was done or that it met the client's intent.
 
-- **Self-reporting:** Clients and intermediaries that bill or settle on skill outcomes **SHOULD** combine them with their own checks, such as inspecting the referenced artifacts or an acceptance step, rather than relying on the report alone.
+- **Self-reporting:** A skill outcome is the agent's claim, and verifying it does not turn it into an observation. Clients and intermediaries that bill or settle on skill outcomes **SHOULD** record their own checks, such as inspecting the referenced artifacts or an acceptance step, separately from the claim rather than relying on the claim alone.
+- **No signature in core:** This specification defines no signature over skill outcomes. Where a consumer needs to bind a claim to its issuer, it uses a signature scheme defined outside the core protocol, for example by an extension.
 - **Header integrity:** The `A2A-Skill-Outcome` header can be added, removed or rewritten by any intermediary. It is a convenience for metering, never authoritative, and consumers **SHOULD** check it against the body before using it for billing. Servers **MUST NOT** send the header without the matching body record.
 - **Disclosure:** An outcome reveals which advertised skill handled a request. Servers report only skills already present in an Agent Card the client can retrieve, at the granularity they choose to advertise. An agent that does not want to disclose this does not declare `capabilities.skillOutcomes`.
 - **Authorization:** Reporting a skill outcome does not grant or imply authorization to invoke that skill. Servers authorize work as described in [Server Authorization Responsibilities](#75-server-authorization-responsibilities).

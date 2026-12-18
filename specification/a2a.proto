@@ -284,7 +284,8 @@ message TaskStatus {
   // complete record. A server whose Agent Card declares
   // `capabilities.skill_outcomes` MUST set it on every status whose `state` is
   // terminal or interrupted. Informational: it does not change `state`
-  // semantics. See Skill Outcome Semantics in the specification.
+  // semantics. A claim by the agent about its own work, not verified evidence.
+  // See Skill Outcome Semantics in the specification.
   repeated SkillOutcome skill_outcomes = 4;
 }
 
