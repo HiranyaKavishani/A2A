@@ -285,6 +285,8 @@ message TaskStatus {
   // `capabilities.skill_outcomes` MUST set it on every status whose `state` is
   // terminal or interrupted. Informational: it does not change `state`
   // semantics. A claim by the agent about its own work, not verified evidence.
+  // A skill absent from the list is not reported (unknown), which is not the
+  // same as SKILL_OUTCOME_STATUS_NOT_ATTEMPTED.
   // See Skill Outcome Semantics in the specification.
   repeated SkillOutcome skill_outcomes = 4;
 }
@@ -297,7 +299,7 @@ message TaskStatus {
 message SkillOutcome {
   // The `id` of the `AgentSkill` this outcome is for. It MUST match the `id` of
   // a skill in the agent's Agent Card (public or extended) that the client
-  // was able to retrieve.
+  // could retrieve when the task was created.
   string skill_id = 1 [(google.api.field_behavior) = REQUIRED];
   // The result of this skill for the task. Independent of `TaskState`: a task
   // that ends `TASK_STATE_FAILED` may still contain skills that completed.
@@ -314,10 +316,13 @@ message SkillOutcome {
 enum SkillOutcomeStatus {
   // The result is unknown or was not set.
   SKILL_OUTCOME_STATUS_UNSPECIFIED = 0;
-  // The skill delivered everything it was applied to deliver.
+  // The agent reports that the skill delivered everything it was applied to
+  // deliver. A claim of delivery, not the client's acceptance.
   SKILL_OUTCOME_STATUS_COMPLETED = 1;
   // The skill delivered part of its output, for example before the task was
-  // interrupted, canceled, or failed in a later step.
+  // interrupted, canceled, or failed in a later step. Says that some output
+  // was delivered, not how much: any amount is in `usage_quantities`.
+  // Consumers MUST NOT treat it as SKILL_OUTCOME_STATUS_COMPLETED.
   SKILL_OUTCOME_STATUS_PARTIAL = 2;
   // The skill was attempted and delivered nothing usable.
   SKILL_OUTCOME_STATUS_FAILED = 3;
