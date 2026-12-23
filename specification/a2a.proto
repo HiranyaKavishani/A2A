@@ -283,10 +283,12 @@ message TaskStatus {
   // recent status (and therefore the final `TaskStatusUpdateEvent`) is the
   // complete record. A server whose Agent Card declares
   // `capabilities.skill_outcomes` MUST set it on every status whose `state` is
-  // terminal or interrupted. Informational: it does not change `state`
+  // terminal or interrupted, except a terminal status set after the agent
+  // stopped unexpectedly. Informational: it does not change `state`
   // semantics. A claim by the agent about its own work, not verified evidence.
   // A skill absent from the list is not reported (unknown), which is not the
-  // same as SKILL_OUTCOME_STATUS_NOT_ATTEMPTED.
+  // same as SKILL_OUTCOME_STATUS_NOT_ATTEMPTED. An empty list means that no
+  // skill is reported, not that no skill was applied.
   // See Skill Outcome Semantics in the specification.
   repeated SkillOutcome skill_outcomes = 4;
 }
@@ -308,7 +310,8 @@ message SkillOutcome {
   // produced or updated.
   repeated string artifact_ids = 3;
   // Optional. The usage this skill consumed, in units the skill declares in
-  // `AgentSkill.usage_units`. Agent-reported; not a price.
+  // `AgentSkill.usage_units`. Includes the usage of every attempt, including
+  // retries. Agent-reported; not a price.
   repeated UsageQuantity usage_quantities = 4;
 }
 
